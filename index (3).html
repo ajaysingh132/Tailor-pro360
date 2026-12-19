@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TAILORPRO 360</title>
+<style>
+:root{--bg:#eef1f6;--card:#fff;--ink:#1b2350;--line:#cfd5e4;--tape:#f4c430;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#10142a;--card:#1a2040;--ink:#eef0fa;--line:#343c66}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+header{padding:12px 16px;background:var(--card);border-bottom:10px solid var(--tape)}h1{margin:0;font-size:1.3rem}
+nav{display:flex;gap:6px;overflow-x:auto;padding:8px}main{max-width:720px;margin:auto;padding:0 12px 40px}
+button,input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:9px;min-height:44px;max-width:100%}
+button.go,button.on{background:var(--tape);border-color:var(--tape);color:#1b2350;font-weight:700}
+.box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:8px 0;overflow-wrap:anywhere}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}label{display:block;font-size:.85rem}label>*{width:100%}
+#msg{position:sticky;top:0;background:var(--tape);color:#1b2350;padding:8px 16px}#msg:empty{display:none}
+#bill{display:none}@media print{body>*{display:none}body>#bill{display:block;color:#000;white-space:pre-wrap}}
+</style>
+</head>
+<body>
+<header><h1>TAILORPRO 360</h1><small>Measure Smart. Produce Better. Manage Everything.</small></header>
+<div id="msg" role="status"></div><nav id="nav"></nav><main id="app">लोड हो रहा है…</main><div id="bill"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const sb=supabase.createClient('https://bnwmnltegnwwdrxeeang.supabase.co','sb_publishable_j4JDCcIrVOsd3XOP0_Fwdw_TYUkdYh-');
+const STAGES=['नया ऑर्डर','माप','डिज़ाइन स्वीकृति','कपड़ा तैयारी','कटिंग','सिलाई','फ़िनिशिंग','क्वालिटी जाँच','डिलीवरी हेतु तैयार','डिलीवर'];
+const ROLES=['admin','manager','accountant','supervisor','master_tailor','cutting_master','tailor','store_manager','quality_inspector','delivery'];
+const F={'शर्ट':'लंबाई,चेस्ट,कंधा,आस्तीन,गला','पैंट':'लंबाई,कमर,हिप,इनसीम,जाँघ,घुटना,मोहरी','ब्लाउज़':'लंबाई,बस्ट,कमर,कंधा,आस्तीन,आर्महोल,गले की गहराई','कुर्ती':'लंबाई,बस्ट,कमर,हिप,कंधा,आस्तीन','लहंगा':'लंबाई,कमर,हिप','यूनिफ़ॉर्म / अन्य':'लंबाई,चेस्ट,कमर,हिप,कंधा,आस्तीन'};
+let user,me,D={},tab='home';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,x=>'&#'+x.charCodeAt(0)+';');
+const say=t=>$('#msg').textContent=t||'';
+const rs=n=>'₹'+Number(n||0).toLocaleString('en-IN');
+const is=(...r)=>r.includes(me.role)||me.role==='owner';
+const inp=(n,l,t='text',x='')=>`<label>${l}<input name="${n}" type="${t}" ${x}></label>`;
+const sel=(n,l,o,x='')=>`<label>${l}<select name="${n}" ${x}>${o}</select></label>`;
+const opts=(a,cur)=>a.map(([v,t])=>`<option value="${esc(v)}" ${v===cur?'selected':''}>${esc(t)}</option>`).join('');
+const form=(f,title,body,btn)=>`<form class="box" data-f="${f}" data-id="${crypto.randomUUID()}"><h3>${title}</h3><div class="grid">${body}</div><button class="go">${btn}</button></form>`;
+const cust=id=>D.customers.find(c=>c.id===id)||{};
+const total=o=>D.order_amounts.find(a=>a.order_id===o.id)?.total;
+const paid=o=>D.payments.filter(p=>p.order_id===o.id).reduce((a,p)=>a+Number(p.amount),0);
+function ok(r){if(r.error)throw r.error;return r.data}
+
+async function loadOnline(){
+ user=(await sb.auth.getSession()).data.session?.user;me=null;
+ if(user){const m=ok(await sb.from('members').select('*').eq('user_id',user.id));me=m[0];
+  if(me)for(const t of ['shops','members','customers','measurements','orders','order_amounts','payments'])
+   D[t]=ok(await sb.from(t).select('*').eq(t==='shops'?'id':'shop_id',me.shop_id));
+  if(me)await loadExtra()}
+ draw()}
+
+function custRows(q){q=q.toLowerCase();const l=D.customers.filter(c=>(c.name+c.phone).toLowerCase().includes(q));
+ return l.map(c=>`<div class="box"><b>${esc(c.name)}</b><br><a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>, <a href="https://wa.me/91${esc(c.phone)}">WhatsApp</a><br>${esc(c.address)} ${esc(c.note)}</div>`).join('')||'<div class="box">कोई ग्राहक नहीं मिला।</div>'}
+function printDoc(h){$('#bill').innerHTML=h;print()}
+const hdr=()=>{const S=D.settings||{};return `<h2>${esc(S.legal_name)}</h2>${S.gstin?'GSTIN: '+esc(S.gstin)+'<br>':''}${esc(S.address)}`};
+const tbl=r=>'<table border="1" cellpadding="6" style="border-collapse:collapse;width:100%">'+r.map(x=>`<tr><td>${x[0]}</td><td>${x[1]}</td></tr>`).join('')+'</table>';
+function printInvoice(i){if(!i)return;const h=i.gst_rate/2;
+ printDoc(hdr().replace(/<h2>.*?<\/h2>/,`<h2>${esc(i.seller_name)}</h2>`)+`<h3>${i.gst_rate>0?'टैक्स इनवॉइस':'बिल ऑफ़ सप्लाई'}</h3><p>बिल नं: ${esc(i.invoice_no)}<br>तारीख: ${i.issued_on}</p><p>ग्राहक: ${esc(i.buyer_name)} ${esc(i.buyer_phone)}${i.buyer_gstin?'<br>GSTIN: '+esc(i.buyer_gstin):''}<br>सप्लाई का स्थान (राज्य कोड): ${esc(i.place_of_supply)}</p>`
+ +tbl([['विवरण',esc(i.description)],['कर योग्य मूल्य',rs(i.taxable)],...(+i.cgst?[['CGST '+h+'%',rs(i.cgst)],['SGST '+h+'%',rs(i.sgst)]]:[]),...(+i.igst?[['IGST '+i.gst_rate+'%',rs(i.igst)]]:[]),['<b>कुल</b>','<b>'+rs(i.total)+'</b>']]))}
+function printChallan(c){if(!c)return;const o=D.orders.find(x=>x.id===c.order_id)||{};
+ printDoc(hdr()+`<h3>डिलीवरी चालान</h3><p>चालान नं: ${esc(c.challan_no)}<br>तारीख: ${c.delivered_on}</p><p>ग्राहक: ${esc(cust(o.customer_id).name)} ${esc(cust(o.customer_id).phone)}</p>`
+ +tbl([['माल',esc(o.garment)+' (ऑर्डर TP'+o.order_no+')'],['इस बार की संख्या',c.qty],['कूरियर / ट्रैकिंग',esc(c.courier)+' '+esc(c.tracking)]])+'<p><br>प्राप्तकर्ता के हस्ताक्षर: ______________</p>')}
+function exportCsv(k){const R={
+ orders:()=>[['ऑर्डर','ग्राहक','परिधान','संख्या','डिलीवरी','स्थिति','कुल','जमा','बाकी'],...D.orders.map(o=>{const t=total(o);return ['TP'+o.order_no,cust(o.customer_id).name,o.garment,o.qty,o.due_date,STAGES[o.stage],t??'',t===undefined?'':paid(o),t===undefined?'':t-paid(o)]})],
+ customers:()=>[['नाम','मोबाइल','पता'],...D.customers.map(c=>[c.name,c.phone,c.address])],
+ payments:()=>[['तारीख','ऑर्डर','राशि'],...D.payments.map(p=>[p.paid_at.slice(0,10),'TP'+(D.orders.find(o=>o.id===p.order_id)?.order_no??''),p.amount])],
+ stock:()=>[['सामग्री','वर्ग','इकाई','स्टॉक','न्यूनतम'],...D.stock.map(i=>[i.name,i.category,i.unit,i.stock,i.min_stock])],
+ wages:()=>[['कारीगर','हाज़िरी दिन','वेतन','पीस','कुल'],...D.wages.map(w=>[w.name,w.days,w.fixed,w.piece,w.total])]};
+ const cell=v=>{let s=String(v??'');if(/^[=+@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+ const csv='\uFEFF'+R[k]().map(r=>r.map(cell).join(',')).join('\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='tailorpro-'+k+'-'+todayIST()+'.csv';a.click()}
+const lsj=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const getQ=()=>lsj('tp_q',[]),setQ=v=>localStorage.setItem('tp_q',JSON.stringify(v)),getF=()=>lsj('tp_f',[]),setF=v=>localStorage.setItem('tp_f',JSON.stringify(v));
+const isNet=e=>/fetch|network|load failed/i.test(e?.message||'');
+let offline=false;
+function saveCache(){if(me&&user)try{localStorage.setItem('tp_cache',JSON.stringify({user:{id:user.id},me,D}))}catch(e){}}
+async function exec(op){ok(op.t==='i'?await sb.from(op.tb).insert(op.r):await sb.rpc(op.fn,op.a))}
+function applyLocal(op){const r=op.r||{},a=op.a||{},now=new Date().toISOString();
+ if(op.tb==='customers')D.customers.push({...r});
+ if(op.tb==='measurements')D.measurements.push({...r,taken_at:now});
+ if(op.tb==='payments')D.payments.push({...r,paid_at:now});
+ if(op.fn==='create_order'){D.orders.push({id:a.p_id,order_no:'…',shop_id:a.p_shop,customer_id:a.p_customer,measurement_id:a.p_measurement,garment:a.p_garment,qty:a.p_qty,description:a.p_desc,due_date:a.p_due,urgent:a.p_urgent,tailor_id:null,stage:0,created_at:now});D.order_amounts.push({order_id:a.p_id,total:a.p_total})}
+ if(op.fn==='advance_stage'){const o=D.orders.find(x=>x.id===a.p_order);if(o&&o.stage===a.p_from)o.stage++}
+ saveCache()}
+async function send(op){if(navigator.onLine!==false){try{await exec(op);return}catch(e){if(!isNet(e))throw e}}
+ const Q=getQ();Q.push(op);setQ(Q);applyLocal(op)}
+async function flush(){const Q=getQ();if(!Q.length||navigator.onLine===false)return;const keep=[],F=getF();
+ for(let i=0;i<Q.length;i++){try{await exec(Q[i])}catch(e){if(isNet(e)){keep.push(...Q.slice(i));break}if(e.code==='23505')continue;F.push({msg:e.message})}}
+ setQ(keep);setF(F)}
+async function load(){const c=lsj('tp_cache',null);
+ try{await flush();await loadOnline();offline=false;saveCache()}
+ catch(e){if(isNet(e)&&c){user=c.user;me=c.me;D=c.D;offline=true;draw()}else throw e}}
+const failedBox=()=>{const F=getF();return F.length?`<div class="box">⚠ ये काम सर्वर ने नहीं माने (जाँचकर हटाएँ):${F.map((f,i)=>`<br>${esc(f.msg)} <button data-a="dropf" data-i="${i}">हटाएँ</button>`).join('')}</div>`:''}
+const todayIST=()=>new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+async function loadExtra(){const s=me.shop_id,m0=todayIST().slice(0,8)+'01';
+ D.stock=ok(await sb.from('item_stock').select('*').eq('shop_id',s).order('name'));
+ D.suppliers=ok(await sb.from('suppliers').select('*').eq('shop_id',s));
+ D.settings=ok(await sb.from('shop_settings').select('*').eq('shop_id',s))[0];
+ D.invoices=ok(await sb.from('invoices').select('*').eq('shop_id',s));
+ D.challans=ok(await sb.from('delivery_challans').select('*').eq('shop_id',s));
+ D.workers=ok(await sb.from('workers').select('*').eq('shop_id',s).eq('active',true).order('name'));
+ D.attendance=ok(await sb.from('attendance').select('*').eq('shop_id',s).gte('day',m0));
+ D.wages=D.workers.length&&is('admin','manager','accountant')?ok(await sb.rpc('wages',{p_shop:s,p_month:m0})):[]}
+const V={
+home(){const open=D.orders.filter(o=>o.stage<9),t=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+ const s=(l,v)=>`<div class="box">${l}<h2>${v}</h2></div>`;
+ return failedBox()+`<h2>${esc(D.shops[0]?.name)}</h2><div class="grid">${s('लंबित ऑर्डर',open.length)}${s('देरी वाले',open.filter(o=>o.due_date<t).length)}${s('तैयार',open.filter(o=>o.stage===8).length)}${is('admin','manager','accountant')?s('कुल बकाया',rs(D.orders.reduce((a,o)=>a+(total(o)||0)-paid(o),0))):''}</div><div class="box"><h3>रिपोर्ट (CSV, Excel में खुलती है)</h3><button data-csv="orders">ऑर्डर</button> <button data-csv="customers">ग्राहक</button> <button data-csv="payments">भुगतान</button> <button data-csv="stock">स्टॉक</button> <button data-csv="wages">इस माह का वेतन</button></div>`},
+cust(){return (is('admin','manager','master_tailor')?form('cust','नया ग्राहक',inp('name','नाम','text','required')+inp('phone','मोबाइल','tel','required pattern="[0-9]{10}"')+inp('address','पता')+inp('note','नोट'),'जोड़ें'):'')
+ +'<input id="q" placeholder="नाम या मोबाइल से खोजें" style="width:100%;margin:8px 0"><div id="clist">'+custRows('')+'</div>'},
+meas(){return (is('admin','manager','master_tailor')&&D.customers.length?form('meas','नया माप (इंच)',sel('customer_id','ग्राहक',opts(D.customers.map(c=>[c.id,c.name+' '+c.phone])))+sel('garment','परिधान',opts(Object.keys(F).map(k=>[k,k])),'id="g"')+'<div id="mf" class="grid" style="grid-column:1/-1"></div>'+inp('note','नोट'),'सेव करें'):'')
+ +[...D.measurements].sort((a,b)=>b.taken_at.localeCompare(a.taken_at)).map(m=>`<div class="box"><b>${esc(cust(m.customer_id).name)}: ${esc(m.garment)}</b> ${m.taken_at.slice(0,10)}<br>${Object.entries(m.vals).map(([k,v])=>esc(k+' '+v)).join(', ')}<br>${esc(m.note)}</div>`).join('')},
+order(){const tailors=[['','दर्ज़ी तय नहीं'],...D.members.filter(m=>m.role==='tailor').map(m=>[m.user_id,'दर्ज़ी '+m.user_id.slice(0,6)])];
+ return (is('admin','manager')&&D.customers.length?form('order','नया ऑर्डर',sel('customer','ग्राहक',opts(D.customers.map(c=>[c.id,c.name+' '+c.phone])))+sel('garment','परिधान',opts(Object.keys(F).map(k=>[k,k])))+inp('qty','संख्या','number','min="1" value="1" required')+inp('total','कुल ₹','number','min="0" step="0.01" required')+inp('due','डिलीवरी तारीख','date','required')+inp('desc','कपड़ा / डिज़ाइन')+sel('urgent','प्राथमिकता','<option value="">सामान्य</option><option value="1">अर्जेंट</option>'),'ऑर्डर बनाएँ'):'')
+ +[...D.orders].sort((a,b)=>b.order_no-a.order_no).map(o=>{const t=total(o),money=t!==undefined,bal=money?t-paid(o):0;
+  const move=o.stage<9&&(o.tailor_id===user.id||is('admin','manager','supervisor','master_tailor','cutting_master','quality_inspector','delivery'));
+  return `<div class="box"><b>TP${o.order_no}, ${esc(cust(o.customer_id).name)}</b> ${o.urgent?'🔴':''}<br>${esc(o.garment)} × ${o.qty} ${esc(o.description)}<br>डिलीवरी ${o.due_date}<br>स्थिति: <b>${STAGES[o.stage]}</b>${money?`<br>कुल ${rs(t)}, बाकी <b>${rs(bal)}</b>`:''}<br>
+  ${move?`<button class="go" data-a="next" data-id="${o.id}">आगे: ${STAGES[o.stage+1]}</button>`:''} ${money?`<button data-a="bill" data-id="${o.id}">बिल</button>`:''}
+  ${is('admin','manager','accountant')?(D.invoices.find(i=>i.order_id===o.id)?`<button data-a="pinv" data-id="${o.id}">GST बिल / PDF</button>`:`<button data-a="inv" data-id="${o.id}">GST बिल बनाएँ</button>`):''}
+  ${is('admin','manager','delivery')?`<button data-a="chal" data-id="${o.id}">डिलीवरी चालान (${D.challans.filter(c=>c.order_id===o.id).reduce((a,c)=>a+c.qty,0)}/${o.qty})</button>`:''}
+  ${is('admin','manager','supervisor')?sel('tailor','दर्ज़ी',opts(tailors,o.tailor_id||''),`data-order="${o.id}"`):''}
+  ${bal>0&&is('admin','manager','accountant')?`<form class="grid" data-f="pay" data-order="${o.id}" data-id="${crypto.randomUUID()}"><input name="amt" type="number" min="0.01" step="0.01" max="${bal}" placeholder="भुगतान ₹" required><button>भुगतान दर्ज करें</button></form>`:''}</div>`}).join('')},
+team(){return form('member','कर्मचारी जोड़ें',inp('uid','कर्मचारी की User ID','text','required')+sel('role','भूमिका',opts(ROLES.map(r=>[r,r]))),'जोड़ें')+D.members.map(m=>`<div class="box">${m.role}<br>${m.user_id}</div>`).join('')}
+,
+stock(){const lo=D.stock.filter(i=>Number(i.stock)<=Number(i.min_stock)),mgr=is('admin','manager','store_manager');
+ return (lo.length?`<div class="box">⚠ कम स्टॉक: ${lo.map(i=>esc(i.name)).join(', ')}</div>`:'')
+ +(mgr?form('item','नई सामग्री',inp('name','नाम','text','required')+sel('category','वर्ग',opts(['कपड़ा','धागा','बटन','ज़िप','अस्तर','इलास्टिक','लेबल','पैकिंग','अन्य'].map(x=>[x,x])))+inp('unit','इकाई (मीटर / पीस)','text','required')+inp('min','न्यूनतम स्टॉक','number','min="0" step="0.01" value="0"'),'जोड़ें'):'')
+ +(D.stock.length?form('move','स्टॉक आवक / निकासी',sel('item_id','सामग्री',opts(D.stock.map(i=>[i.id,i.name+' ('+i.unit+')'])))+sel('kind','प्रकार',opts([['purchase','खरीद / आवक'],['issue','प्रोडक्शन को जारी'],['damage','खराब माल'],['waste','कटिंग वेस्ट'],['adj_in','सुधार (+)'],['adj_out','सुधार (−)']]))+inp('qty','मात्रा','number','min="0.01" step="0.01" required')+inp('cost','प्रति इकाई दर ₹','number','min="0" step="0.01"')+sel('supplier','सप्लायर',opts([['','—'],...D.suppliers.map(s=>[s.id,s.name])]))+sel('order','ऑर्डर (वैकल्पिक)',opts([['','—'],...D.orders.map(o=>[o.id,'TP'+o.order_no+' '+cust(o.customer_id).name])]))+inp('note','नोट'),'दर्ज करें'):'')
+ +(mgr?form('supplier','नया सप्लायर',inp('name','नाम','text','required')+inp('phone','फ़ोन'),'जोड़ें'):'')
+ +D.stock.map(i=>`<div class="box"><b>${esc(i.name)}</b> <small>${esc(i.category)}</small><br>स्टॉक: <b>${Number(i.stock)} ${esc(i.unit)}</b> ${Number(i.stock)<=Number(i.min_stock)?'⚠':''} <small>(न्यूनतम ${Number(i.min_stock)})</small></div>`).join('')},
+settings(){const S=D.settings||{};return form('settings','दुकान और GST सेटिंग',inp('legal_name','दुकान का कानूनी नाम','text','required value="'+esc(S.legal_name)+'"')+inp('gstin','GSTIN (नहीं है तो खाली)','text','pattern="[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]" value="'+esc(S.gstin)+'"')+inp('address','पता','text','value="'+esc(S.address)+'"')+inp('state_code','राज्य कोड (मध्य प्रदेश = 23)','text','required pattern="[0-9]{2}" value="'+esc(S.state_code||'23')+'"')+inp('invoice_prefix','बिल नंबर का अक्षर','text','required value="'+esc(S.invoice_prefix||'INV')+'"')+inp('default_rate','GST दर %','number','step="0.01" min="0" max="40" value="'+esc(S.default_rate??5)+'"')+sel('gst_enabled','GST बिल',`<option value="">बंद (बिल ऑफ़ सप्लाई)</option><option value="1" ${S.gst_enabled?'selected':''}>चालू</option>`),'सेव करें')+'<div class="box">ऐप कुल राशि को GST सहित मानकर टैक्स अलग करता है। दर और नियम अपने CA से पक्का करें।</div>'},
+crew(){const t=todayIST(),can=is('admin','manager','supervisor'),L={present:'हाज़िर',half:'आधा दिन',absent:'गैरहाज़िर'};
+ const st=w=>D.attendance.find(a=>a.worker_id===w.id&&a.day===t)?.status;
+ return (can?form('worker','नया कारीगर',inp('name','नाम','text','required')+inp('phone','फ़ोन')+sel('kind','प्रकार',opts([['piece','पीस-रेट'],['fixed','मासिक वेतन']]))+inp('salary','मासिक वेतन ₹','number','min="0" step="0.01"'),'जोड़ें'):'')
+ +(D.workers.length&&is('admin','manager','supervisor','master_tailor')?form('work','काम दर्ज करें',sel('worker_id','कारीगर',opts(D.workers.map(w=>[w.id,w.name])))+sel('garment','परिधान',opts(Object.keys(F).map(k=>[k,k])))+inp('qty','संख्या','number','min="1" required')+inp('rate','दर प्रति पीस ₹','number','min="0" step="0.01" required')+sel('order','ऑर्डर (वैकल्पिक)',opts([['','—'],...D.orders.map(o=>[o.id,'TP'+o.order_no+' '+cust(o.customer_id).name])])),'दर्ज करें'):'')
+ +D.workers.map(w=>`<div class="box"><b>${esc(w.name)}</b> <small>${w.kind==='fixed'?'मासिक':'पीस-रेट'}</small><br>आज: <b>${L[st(w)]||'दर्ज नहीं'}</b><br>${can?Object.entries(L).map(([k,v])=>`<button data-a="att" data-w="${w.id}" data-s="${k}">${v}</button>`).join(' '):''}</div>`).join('')
+ +(D.wages.length?'<h3>इस महीने का हिसाब (वेतन ÷ 30 × हाज़िरी दिन + पीस का काम)</h3>'+D.wages.map(w=>`<div class="box"><b>${esc(w.name)}</b><br>हाज़िरी ${Number(w.days)} दिन, वेतन ${rs(w.fixed)}, पीस ${rs(w.piece)}<br><b>कुल ${rs(w.total)}</b></div>`).join(''):'')}
+};
+function mfields(){const g=$('#g');if(g)$('#mf').innerHTML=F[g.value].split(',').map(k=>inp('v:'+k,k,'number','step="0.25" min="0"')).join('')}
+function draw(){
+ $('#nav').innerHTML=me?[['home','डैशबोर्ड'],['cust','ग्राहक'],['meas','माप'],['order','ऑर्डर'],...(is('admin','manager','store_manager','accountant','cutting_master','supervisor')?[['stock','स्टॉक']]:[]),...(is('admin','manager','accountant','supervisor','master_tailor')?[['crew','कारीगर']]:[]),...(is('admin')?[['settings','सेटिंग']]:[]),...(me.role==='owner'?[['team','टीम']]:[])].map(([k,l])=>`<button data-tab="${k}" class="${tab===k?'on':''}">${l}</button>`).join('')+'<button data-a="out">लॉगआउट</button>':'';
+ $('#app').innerHTML=!user?form('auth','लॉगिन',inp('email','ईमेल','email','required')+inp('password','पासवर्ड','password','required minlength="6"')+sel('mode','क्या करना है','<option value="in">लॉगिन</option><option value="up">नया खाता</option>'),'आगे बढ़ें')
+ :!me?form('shop','दुकान बनाएँ',inp('name','दुकान का नाम','text','required'),'बनाएँ')+`<div class="box">कर्मचारी हैं? दुकान न बनाएँ। यह User ID मालिक को दें:<br><b>${user.id}</b></div>`+'<button data-a="out">लॉगआउट</button>':V[tab]();
+ mfields();const n=getQ().length;if(offline||n)say((offline?'ऑफ़लाइन मोड। ':'')+(n?n+' काम इंटरनेट आने पर भेजे जाएँगे।':''))}
+
+async function run(fn){say('');try{await fn()}catch(e){say(e.code==='23505'?'यह रिकॉर्ड पहले से मौजूद है।':'काम नहीं हुआ: '+e.message)}}
+document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,d=Object.fromEntries(new FormData(f)),id=f.dataset.id,btn=f.querySelector('button');btn.disabled=true;
+ run(async()=>{const k=f.dataset.f,shop_id=me?.shop_id;
+  if(k==='auth'){const c={email:d.email,password:d.password};if(d.mode==='up'){const r=ok(await sb.auth.signUp({...c,options:{emailRedirectTo:location.href}}));if(!r.session){say('पुष्टि के लिए अपना ईमेल देखें, फिर लॉगिन करें।');return}}else ok(await sb.auth.signInWithPassword(c))}
+  if(k==='shop')ok(await sb.rpc('create_shop',{p_name:d.name}));
+  if(k==='cust')await send({t:'i',tb:'customers',r:{id,shop_id,...d}});
+  if(k==='meas'){const vals={};for(const[n,v]of Object.entries(d))if(n.startsWith('v:')&&v)vals[n.slice(2)]=Number(v);if(!Object.keys(vals).length)throw Error('कम से कम एक माप भरें।');await send({t:'i',tb:'measurements',r:{id,shop_id,customer_id:d.customer_id,garment:d.garment,note:d.note,vals}})}
+  if(k==='order'){const m=D.measurements.filter(m=>m.customer_id===d.customer&&m.garment===d.garment).sort((a,b)=>b.taken_at.localeCompare(a.taken_at))[0];
+   await send({t:'r',fn:'create_order',a:{p_id:id,p_shop:shop_id,p_customer:d.customer,p_measurement:m?.id??null,p_garment:d.garment,p_qty:+d.qty,p_due:d.due,p_total:+d.total,p_desc:d.desc,p_urgent:!!d.urgent}})}
+  if(k==='pay')await send({t:'i',tb:'payments',r:{id,shop_id,order_id:f.dataset.order,amount:+d.amt}});
+  if(k==='member')ok(await sb.from('members').insert({shop_id,user_id:d.uid.trim(),role:d.role}));
+  if(k==='item')ok(await sb.from('items').insert({id,shop_id,name:d.name,category:d.category,unit:d.unit,min_stock:+d.min||0}));
+  if(k==='supplier')ok(await sb.from('suppliers').insert({id,shop_id,name:d.name,phone:d.phone||null}));
+  if(k==='move'){const neg=['issue','damage','waste','adj_out'].includes(d.kind);await send({t:'i',tb:'stock_moves',r:{id,shop_id,item_id:d.item_id,kind:d.kind.startsWith('adj')?'adjust':d.kind,qty:neg?-Math.abs(+d.qty):Math.abs(+d.qty),unit_cost:d.cost?+d.cost:null,supplier_id:d.supplier||null,order_id:d.order||null,note:d.note||null}})}
+  if(k==='worker'){ok(await sb.from('workers').insert({id,shop_id,name:d.name,phone:d.phone||null,kind:d.kind}));if(d.salary)ok(await sb.from('worker_pay').insert({worker_id:id,shop_id,monthly_salary:+d.salary}))}
+  if(k==='work')await send({t:'i',tb:'work_logs',r:{id,shop_id,worker_id:d.worker_id,garment:d.garment,qty:+d.qty,rate:+d.rate,order_id:d.order||null}});
+  if(k==='settings'){const p={legal_name:d.legal_name,gstin:d.gstin||null,address:d.address||null,state_code:d.state_code,invoice_prefix:d.invoice_prefix,default_rate:+d.default_rate,gst_enabled:!!d.gst_enabled};
+   ok(D.settings?await sb.from('shop_settings').update(p).eq('shop_id',shop_id):await sb.from('shop_settings').insert({shop_id,...p}))}
+  await load()}).finally(()=>btn.disabled=false)});
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.tab){tab=b.dataset.tab;say('');draw()}
+ if(b.dataset.csv)exportCsv(b.dataset.csv);
+ const a=b.dataset.a,o=D.orders?.find(x=>x.id===b.dataset.id);
+ if(a==='att'){b.disabled=true;run(async()=>{const day=todayIST(),ex=D.attendance.find(x=>x.worker_id===b.dataset.w&&x.day===day);
+  ok(ex?await sb.from('attendance').update({status:b.dataset.s}).eq('worker_id',b.dataset.w).eq('day',day):await sb.from('attendance').insert({shop_id:me.shop_id,worker_id:b.dataset.w,day,status:b.dataset.s}));await load()}).finally(()=>b.disabled=false)}
+ if(a==='inv')run(async()=>{const S=D.settings;if(!S)throw Error('पहले सेटिंग टैब में दुकान की जानकारी भरें।');let rate=0,g='',pos=S.state_code;
+  if(S.gst_enabled){const x=prompt('GST दर % (कुल राशि GST सहित मानी जाएगी)',S.default_rate);if(x===null)return;rate=+x;if(isNaN(rate))throw Error('दर सही नहीं है।');g=prompt('ग्राहक का GSTIN (नहीं है तो खाली छोड़ें)','')??'';pos=prompt('ग्राहक का राज्य कोड (अपने राज्य में '+S.state_code+')',S.state_code)||S.state_code}
+  ok(await sb.rpc('create_invoice',{p_id:crypto.randomUUID(),p_order:b.dataset.id,p_rate:rate,p_buyer_gstin:g,p_pos:pos}));await load();printInvoice(D.invoices.find(i=>i.order_id===b.dataset.id))});
+ if(a==='pinv')printInvoice(D.invoices.find(i=>i.order_id===b.dataset.id));
+ if(a==='chal')run(async()=>{const left=o.qty-D.challans.filter(c=>c.order_id===o.id).reduce((x,c)=>x+c.qty,0);if(left<=0)throw Error('पूरी डिलीवरी हो चुकी है।');
+  const q=+prompt('कितने पीस दे रहे हैं? (बाकी '+left+')',left);if(!q)return;const cr=prompt('कूरियर या प्राप्तकर्ता (वैकल्पिक)','')||'',id=crypto.randomUUID();
+  ok(await sb.rpc('create_challan',{p_id:id,p_order:o.id,p_qty:q,p_courier:cr,p_tracking:'',p_received_by:'',p_note:''}));await load();printChallan(D.challans.find(c=>c.id===id))});
+ if(a==='dropf'){const F=getF();F.splice(+b.dataset.i,1);setF(F);draw()}
+ if(a==='out'){if(getQ().length&&!confirm(getQ().length+' काम अभी भेजे नहीं गए हैं। लॉगआउट करने से वे खो जाएँगे। फिर भी लॉगआउट करें?'))return;
+  run(async()=>{localStorage.removeItem('tp_cache');localStorage.removeItem('tp_q');localStorage.removeItem('tp_f');await sb.auth.signOut();D={};tab='home';await load()})}
+ if(a==='next'){if(o.stage===8&&total(o)!==undefined&&total(o)-paid(o)>0&&!confirm('इस ऑर्डर का '+rs(total(o)-paid(o))+' बकाया है। फिर भी डिलीवर करें?'))return;b.disabled=true;run(async()=>{await send({t:'r',fn:'advance_stage',a:{p_order:o.id,p_from:o.stage}});await load()}).finally(()=>b.disabled=false)}
+ if(a==='bill'){const c=cust(o.customer_id);$('#bill').textContent=`${D.shops[0].name} — बिल (non-GST)\n\nऑर्डर: TP${o.order_no}\nतारीख: ${o.created_at.slice(0,10)}\nग्राहक: ${c.name} (${c.phone})\n${o.garment} × ${o.qty}\nकुल: ${rs(total(o))}\nजमा: ${rs(paid(o))}\nबाकी: ${rs(total(o)-paid(o))}\nडिलीवरी: ${o.due_date}`;print()}});
+document.addEventListener('input',e=>{if(e.target.id==='q'&&$('#clist'))$('#clist').innerHTML=custRows(e.target.value)});
+document.addEventListener('change',e=>{const t=e.target;if(t.id==='g')mfields();
+ if(t.dataset.order&&t.name==='tailor')run(async()=>{ok(await sb.from('orders').update({tailor_id:t.value||null}).eq('id',t.dataset.order));await load()})});
+window.addEventListener('online',()=>run(load));
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+run(load);
+</script>
+</body>
+</html>
